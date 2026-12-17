@@ -62,6 +62,7 @@ DEFAULTS = {
         "work_mode": [],                # any of: "remote", "hybrid", "office"
         "max_pages_per_search": 3,
         "max_required_min_experience": 3,   # skip jobs asking for more than this many years minimum
+        "stretch_years": 0.5,           # also try jobs asking this much more than your experience
         "skip_title_words": ["intern", "trainee", "sales", "telecaller", "manager", "director", "lead", ".net", "php"],
         "skip_company_words": [],
         "skip_description_words": [],

@@ -31,9 +31,9 @@ def test_match(cfg, title):
 @pytest.mark.parametrize("job", [
     listing("Sales Engineer"), listing("Senior Python Engineer"), listing("Java Backend Engineer"),
     listing("AI Trainer"), listing("QA Automation Engineer Python"), listing("Python Support Engineer"),
-    listing(exp="2–4 years"), listing(exp="2.5+ yrs"), listing(desc=""),
+    listing(exp="3–5 years"), listing(exp="2.5+ yrs"), listing(desc=""),
     listing(desc="Python FastAPI. Minimum 4 years required."), listing(desc="Python only"),
-    listing(desc="Python FastAPI, 3+ years of experience"), listing("Backend Engineer", desc="Java Spring"),
+    listing(desc="Python FastAPI, 5+ years of experience"), listing("Backend Engineer", desc="Java Spring"),
 ])
 def test_reject(cfg, job):
     assert mismatch(job, cfg, detail=True)

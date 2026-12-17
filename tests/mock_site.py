@@ -28,7 +28,8 @@ def search(kw="x", loc=""):
 
 JOB_PAGE = """<html><body><h1 class="styles_jd-header-title__x1">{t}</h1>
 <div class="styles_jd-header-comp-name__y"><a>{c}</a></div>
-<section class="styles_job-desc-container__z"><div class="styles_JDC__dang-inner-html__q">We need Python, FastAPI and LLM skills. Great team.</div></section>
+<section class="styles_job-desc-container__z"><div class="styles_JDC__dang-inner-html__q">We need a great team player.</div></section>
+<div class="styles_key-skill__k"><a>Python</a> <a>FastAPI</a> <a>LLM</a></div>
 {buttons}
 <button onclick="throw Error()">Save</button><div id="out"></div>
 <script>

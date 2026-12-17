@@ -61,3 +61,31 @@ def test_job_description_selector_can_self_heal():
     # An empty description skips the job, so a renamed block must be repairable.
     from modules.naukri import ELEMENTS
     assert not ELEMENTS["job_desc"].get("optional")
+
+
+def test_stretch_years_allows_slightly_senior_jobs():
+    from types import SimpleNamespace
+    import config
+    from modules.matching import mismatch
+    cfg = config.load("missing.json")
+    cfg["profile"]["total_experience_years"] = 1.5
+    job = SimpleNamespace(title="AI ML Engineer", location="", experience="2-5 Yrs", description="")
+    assert mismatch(job, cfg) is None
+    cfg["search"]["stretch_years"] = 0
+    assert "needs 2+ years" in mismatch(job, cfg)
+
+
+def test_listing_experience_wins_over_description():
+    import config
+    from modules.matching import mismatch
+    from modules.naukri import Job
+    cfg = config.load("missing.json")
+    cfg["profile"]["total_experience_years"] = 1.5
+    job = Job(id="1", url="", title="AI Engineer", experience="1-3 Yrs",
+              description="Python, FastAPI. 2+ years of experience preferred.")
+    assert mismatch(job, cfg, detail=True) is None
+    job.experience = ""
+    job.description = "Python, FastAPI. 4+ years of experience."
+    assert "requires 4+" in mismatch(job, cfg, detail=True)
+    job.experience = "3-5 Yrs"
+    assert "3-5 Yrs" in mismatch(job, cfg)

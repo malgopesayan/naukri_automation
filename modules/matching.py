@@ -52,22 +52,26 @@ def mismatch(job, cfg, detail=False):
         for loc in locations
     ):
         return "outside search locations"
+    # stretch_years allows slightly senior postings without overstating experience in answers.
     limit = min(float(s["max_required_min_experience"]),
-                float(cfg["profile"]["total_experience_years"]))
+                float(cfg["profile"]["total_experience_years"]) + float(s.get("stretch_years", 0)))
     minimum = min_required_experience(job.experience)
     if minimum is not None and minimum > limit:
-        return f"needs {minimum:g}+ years (limit {limit:g})"
+        return f"needs {minimum:g}+ years (listing says '{' '.join(job.experience.split())}', limit {limit:g})"
     if not detail:
         return None
     if not job.description.strip():
         return "no job description to verify"
+    # A description sentence only overrides Naukri's own range when it asks for more than that range.
+    upper = re.search(r"\d+(?:\.\d+)?\s*(?:-|–|—|\bto\b)\s*(\d+(?:\.\d+)?)", job.experience or "")
+    ceiling = max(limit, float(upper.group(1))) if upper else limit
     for m in re.finditer(r"\b(\d+(?:\.\d+)?)\s*(?:(?:-|–|—|to)\s*\d+(?:\.\d+)?)?"
                          r"\s*\+?\s*(?:years?|yrs?)\b(?:\s+of)?\s+(?:relevant |professional |work |hands-on )*experience"
                          r"|\b(?:experience\s*[:\-]|minimum(?: of)?|at least)\s*(\d+(?:\.\d+)?)"
                          r"\s*(?:(?:-|–|—|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b",
                          job.description, re.I):
         required = float(m.group(1) or m.group(2))
-        if required > limit:
+        if required > ceiling:
             return f"description requires {required:g}+ years"
     if family == "Python/backend" and not any(contains(job.description, k)
                                                 for k in ("python", "fastapi", "django", "flask")):
