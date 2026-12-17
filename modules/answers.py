@@ -7,6 +7,11 @@ from modules.ai import AIError, NvidiaClient, extract_json
 from modules.util import logger
 
 
+def field_length(text):
+    """HTML maxlength counts UTF-16 code units."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9+#. ]+", " ", (s or "").lower()).strip()
 
@@ -152,7 +157,8 @@ class Answerer:
         return None
 
     # --------------------------------------------------------------- main entry
-    def answer(self, question: str, options: list[str] | None = None, multi: bool = False, job_ctx: str = "") -> str | list[str] | None:
+    def answer(self, question: str, options: list[str] | None = None, multi: bool = False, job_ctx: str = "",
+               max_chars: int | None = None) -> str | list[str] | None:
         """Text answer for free-text questions; for option questions returns the exact option text
         (or a list of them if multi). None = could not answer."""
         options = [o.strip() for o in (options or []) if o and o.strip()]
@@ -190,10 +196,21 @@ class Answerer:
                     return options[i]
                 return None
             user = f"{ctx}\nQUESTION: {question}\nReply JSON: {{\"answer\": \"<text only>\"}}"
-            data = self.ai.ask_json(user, system=system, max_tokens=500)
-            ans = str(data.get("answer", "")).strip()
-            logger.info("  Q: %s -> %s  [AI]", question[:90], ans[:80])
-            return ans or None
+            # Some popup fields silently cap input at 100 without declaring maxlength.
+            limit = max_chars if max_chars is not None else 100
+            system += (f" Maximum {limit} characters including spaces. Give one complete, concise "
+                       "sentence or the exact requested value. Never truncate a word or idea.")
+            for attempt in range(2):
+                data = self.ai.ask_json(user, system=system, max_tokens=500)
+                ans = " ".join(str(data.get("answer") or "").split())
+                if field_length(ans) <= limit:
+                    logger.info("  Q: %s -> %s  [AI]", question[:90], ans[:80])
+                    return ans or None
+                if not attempt:
+                    user += (f"\nYour answer was {field_length(ans)} characters. Rewrite it more "
+                             f"briefly in at most {limit} characters, including spaces.")
+            logger.info("  Answer exceeds %d characters after retry. Needs review.", limit)
+            return None
         except (AIError, ValueError, TypeError, AttributeError) as e:
             logger.info("  AI could not answer %r (%s)", question[:60], e)
             return None

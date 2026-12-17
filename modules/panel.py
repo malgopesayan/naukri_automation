@@ -3,6 +3,8 @@ from selenium.common.exceptions import StaleElementReferenceException, TimeoutEx
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.common.keys import Keys
 
+from modules.answers import field_length
+
 SNAPSHOT = r"""
 const visible = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
 const text = e => (e.innerText || e.getAttribute('aria-label') || e.value || '').trim();
@@ -41,6 +43,8 @@ for (const root of new Set(roots)) {
   if(!choices.length && !input) continue;
   const enabled=send && !send.closest(':disabled,[aria-disabled=true],[class*="disabled" i]');
   const result = {q, options:choices, labels:choices.map(text), input:input||null,
+          maxChars:input && input.maxLength >= 0 ? input.maxLength : null,
+          value:input ? (input.value ?? input.innerText) : null,
           multi:!!root.querySelector('input[type=checkbox],[role=checkbox]'),
           send:enabled?send:null, hasSend:!!send};
   if (send) return result;
@@ -59,7 +63,10 @@ def respond(driver, panel, answerer, description, type_text):
     if len(set(labels)) != len(labels):
         return False
     multi = panel["multi"] or "select all" in q.lower()
-    answer = answerer.answer(q, labels or None, multi=multi, job_ctx=description)
+    limit = panel.get("maxChars") if not labels else None
+    if limit == 0:
+        return False
+    answer = answerer.answer(q, labels or None, multi=multi, job_ctx=description, max_chars=limit)
     if not answer:
         return False
     try:
@@ -71,12 +78,17 @@ def respond(driver, panel, answerer, description, type_text):
                 option = panel["options"][labels.index(pick)]
                 option.click()
         else:
+            # Never shorten factual profile values or save a silently clipped answer.
+            if limit is not None and field_length(str(answer)) > limit:
+                return False
             type_text(panel["input"], str(answer))
 
         def ready(d):
             current = snapshot(d)
             if current and current["q"] != q:
                 return "advanced"
+            if not labels and current and current.get("value") != str(answer):
+                return False
             if current and current["send"]:
                 return current["send"]
             if not current and not panel["hasSend"]:
@@ -84,7 +96,10 @@ def respond(driver, panel, answerer, description, type_text):
             return False
 
         if not labels and not panel["hasSend"]:
-            panel["input"].send_keys(Keys.ENTER)
+            current = snapshot(driver)
+            if not current or current["q"] != q or current.get("value") != str(answer):
+                return False
+            current["input"].send_keys(Keys.ENTER)
             return True
         button = WebDriverWait(driver, 4, poll_frequency=.15).until(ready)
         if button != "advanced":
