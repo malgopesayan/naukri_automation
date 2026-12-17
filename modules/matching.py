@@ -24,14 +24,38 @@ def role(title):
                  r"tester|frontend|front end|full stack|fullstack|devops|analyst|annotation|"
                  r"java|php|dotnet|node js|nodejs|angular|react|dot net|net)\b", t):
         return None
-    if not re.search(r"\b(engineer|developer|scientist|programmer|specialist)\b", t):
+    if not re.search(r"\b(engineers?|developers?|scientists?|programmers?|specialists?)\b", t):
         return None
-    if re.search(r"\b(ai|ml|genai|gen ai|generative ai|machine learning|artificial intelligence|"
+    if re.search(r"\b(ai|ml|aiml|genai|gen ai|generative ai|machine learning|artificial intelligence|"
                  r"llm|nlp|deep learning|data science|data scientist|computer vision)\b", t):
         return "AI/ML"
     if re.search(r"\b(python|fastapi|django|flask|back ?end)\b", t):
         return "Python/backend"
     return None
+
+
+# Normalize abbreviations on both sides without counting aliases twice.
+_SKILL_ALIASES = {
+    "machine learning": ("ml", "aiml"),
+    "artificial intelligence": ("ai",),
+    "generative ai": ("gen ai", "genai", "generative artificial intelligence"),
+    "llm": ("llms", "large language model", "large language models"),
+    "nlp": ("natural language processing",),
+    "rag": ("retrieval augmented generation",),
+    "postgresql": ("postgres", "postgre sql"),
+    "fastapi": ("fast api",),
+    "langchain": ("lang chain",),
+    "langgraph": ("lang graph",),
+    "python": ("python3",),
+}
+
+
+def skill_hits(skills, description):
+    text = " " + words(description) + " "
+    canonical = {alias: key for key, aliases in _SKILL_ALIASES.items() for alias in aliases}
+    keys = {canonical.get(k, k) for k in map(words, skills) if k}
+    return sorted(k for k in keys
+                  if any(f" {term} " in text for term in (k, *_SKILL_ALIASES.get(k, ()))))
 
 
 def mismatch(job, cfg, detail=False):
@@ -71,16 +95,23 @@ def mismatch(job, cfg, detail=False):
                          r"\s*(?:(?:-|–|—|to)\s*\d+)?\s*\+?\s*(?:years?|yrs?)\b",
                          job.description, re.I):
         required = float(m.group(1) or m.group(2))
+        # Company biographies often say "we have 25 years of experience".
+        prefix = job.description[max(0, m.start() - 120):m.start()]
+        if m.group(1) and re.search(
+                r"\b(?:we have|our team has|(?:company|firm|organization|organisation|team) "
+                r"(?:has|with|brings)|combined|collective|backed by)\s+"
+                r"(?:(?:over|more than|nearly|around|a combined)\s+)?$", prefix, re.I):
+            continue
         if required > ceiling:
             return f"description requires {required:g}+ years"
-    if family == "Python/backend" and not any(contains(job.description, k)
-                                                for k in ("python", "fastapi", "django", "flask")):
+    if family == "Python/backend" and not skill_hits(
+            ("python", "fastapi", "django", "flask"), job.description):
         return "no Python stack in backend description"
     skills = cfg["profile"].get("skills") or []
     if isinstance(skills, str):
         skills = re.split(r"[,;|]", skills)
     skills = list(skills) + list(cfg["profile"].get("skill_years") or {}) or s["fallback_skills"]
-    hits = sorted({words(k) for k in skills if contains(job.description, k)})
+    hits = skill_hits(skills, job.description)
     if len(hits) < max(1, int(s["min_skill_matches"])):
         return "insufficient matching skills: " + (", ".join(hits) or "none")
     return None

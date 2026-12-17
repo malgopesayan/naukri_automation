@@ -78,3 +78,43 @@ def test_dry_run_preserves_history(cfg):
     assert job.id in bot.seen
     from pathlib import Path
     assert not Path(bot.failed_csv).exists()
+
+
+@pytest.mark.parametrize("title", ["AIML Engineer Healthcare", "AI engineers"])
+def test_title_variants(cfg, title):
+    assert mismatch(listing(title), cfg, detail=True) is None
+    assert mismatch(listing("Senior " + title), cfg, detail=True)
+
+
+def test_skill_aliases(cfg):
+    cfg["profile"]["skills"] = ["Python", "machine learning", "LLM", "LLMs"]
+    assert mismatch(listing(desc="Python3 and ML"), cfg, detail=True) is None
+    for text in ("Python3 and ML", "Python with large language models", "ML and LLMs"):
+        assert mismatch(listing("AI Engineer", desc=text), cfg, detail=True) is None
+    for text in ("LLM and LLMs", "HTML and XML", "Python only"):
+        assert mismatch(listing("AI Engineer", desc=text), cfg, detail=True)
+
+
+def test_company_years(cfg):
+    desc = "We have over 25 years of experience. Python and Fast API."
+    assert mismatch(listing(exp="0-1 Yrs", desc=desc), cfg, detail=True) is None
+    job = listing(exp="0-1 Yrs", desc=desc + " Candidates need 5 years of experience.")
+    assert "requires 5+" in mismatch(job, cfg, detail=True)
+
+
+def test_applied_marker_only_on_current_job(cfg):
+    job = listing()
+    driver = Mock(current_url=job.url)
+    bot = NaukriBot(driver, cfg, Mock(enabled=False))
+    driver.execute_script.side_effect = ["", None, True, "", None]
+    assert bot._state(job) == "applied"
+    driver.current_url = "https://www.naukri.com/job-listings-other-987654321"
+    assert bot._state(job) == "unknown"
+
+
+def test_delayed_confirmation(cfg, monkeypatch):
+    bot = NaukriBot(Mock(), cfg, Mock(enabled=False))
+    monkeypatch.setattr("modules.naukri.time.sleep", lambda _: None)
+    monkeypatch.setattr("modules.naukri.time.monotonic", Mock(side_effect=[0, 1, 12]))
+    bot._state = Mock(side_effect=["unknown", "applied"])
+    assert bot._after_apply_click(listing()) == ("applied", "")

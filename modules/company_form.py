@@ -230,7 +230,8 @@ def run_form(driver, job, cfg, ai):
         page = driver.execute_script(SCAN)
         if not page["groups"] and not page["blocked"]:
             for _ in range(5):
-                if driver.find_elements(By.CSS_SELECTOR, 'button,a[href*="apply"]'):
+                if (any(words(h) == title for h in page["headings"])
+                        and driver.find_elements(By.CSS_SELECTOR, 'button,a[href*="apply"]')):
                     break
                 time.sleep(.4)
                 page = driver.execute_script(SCAN)
@@ -262,11 +263,23 @@ def run_form(driver, job, cfg, ai):
                 """, a["el"], matched[0])]
             require(len(actions) == 1 and "start" not in visited, "missing or ambiguous Apply link")
             _, start = plan(ai, job, page, [], actions)
-            require(start["el"].get_attribute("target") in (None, "", "_self"), "new window needs review")
-            require(not driver.execute_script("return !!arguments[0].form", start["el"]),
-                    "unexpected Apply form")
+            link = start["el"]
+            require(not driver.execute_script("return !!arguments[0].form", link), "unexpected Apply form")
             visited.add("start")
-            start["el"].click()
+            target = link.get_attribute("target")
+            if target == "_blank":
+                # Reuse the dedicated company tab only for a plain same-origin HTTPS link.
+                href = link.get_attribute("href") or ""
+                dest = urlsplit(href)
+                require(link.tag_name == "a" and dest.scheme == "https" and not dest.username
+                        and dest.netloc == urlsplit(driver.current_url).netloc
+                        and verified_site(driver, job, cfg) == host
+                        and not link.get_dom_attribute("onclick") and link.get_dom_attribute("download") is None,
+                        "new window needs review")
+                driver.get(href)
+            else:
+                require(target in (None, "", "_self"), "new window needs review")
+                link.click()
             continue
         require(len(groups) == 1, "multiple possible forms")
         group = groups[0]

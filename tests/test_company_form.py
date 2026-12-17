@@ -170,3 +170,31 @@ def test_general_cv_form_not_submitted(tmp_path):
     job = Job("123456789", "unused", "AI / ML Engineer", "Evanti Tech")
     status, reason = cf.automate(driver, job, {"root":str(tmp_path),"run":{},"profile":{}}, AI())
     assert status == "review" and "consent" in reason
+
+
+@pytest.mark.parametrize("host", ["www.example.com", "other.example.com"])
+def test_delayed_heading_and_blank_target(tmp_path, monkeypatch, host):
+    from unittest.mock import Mock
+    cfg = config.load(str(tmp_path / "missing.json"))
+    cfg["root"] = str(tmp_path)
+    job = Job("123456789", "unused", "AI Engineer", "Example")
+    driver = Mock(current_url="https://www.example.com/jobs")
+    link = Mock(tag_name="a", text="Apply")
+    href = f"https://{host}/apply"
+    link.get_attribute.side_effect = {"href": href, "target": "_blank"}.get
+    link.get_dom_attribute.return_value = None
+    driver.find_elements.return_value = [link]
+    page = dict(groups=[], headings=[], blocked=False)
+    driver.execute_script.side_effect = [page, dict(page, headings=[job.title]), False,
+                                         dict(page, blocked=True)]
+    monkeypatch.setattr(cf.time, "sleep", lambda _: None)
+    monkeypatch.setattr(cf, "plan", lambda *args: ({}, {"el": link}))
+    status, reason = cf.automate(driver, job, cfg, AI())
+    assert status == "review"
+    if host == "www.example.com":
+        driver.get.assert_called_once_with(href)
+        assert "CAPTCHA" in reason
+    else:
+        driver.get.assert_not_called()
+        assert "new window" in reason
+    link.click.assert_not_called()

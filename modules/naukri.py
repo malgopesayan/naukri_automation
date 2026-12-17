@@ -338,7 +338,7 @@ class NaukriBot:
         desc = self.h.find("job_desc", timeout=3)
         # Skills are often listed outside the description block (Key Skills chips, collapsed text).
         parts = [desc] if desc else []
-        parts += self.d.find_elements(By.CSS_SELECTOR, "section[class*='job-desc-container'], [class*='key-skill']")
+        parts += self.d.find_elements(By.CSS_SELECTOR, "section[class*='job-desc-container'], [class*='key-skill' i], [class*='keySkill' i], [data-testid='key-skills']")
         texts = []
         for el in parts:
             text = (el.get_attribute("innerText") or "").strip()
@@ -393,7 +393,7 @@ class NaukriBot:
         return self._after_apply_click(job)
 
     # ================================================================== after clicking Apply
-    def _state(self) -> str:
+    def _state(self, job=None) -> str:
         if "nlogin" in self.d.current_url:
             return "login"
         text = page_text(self.d)
@@ -403,14 +403,22 @@ class NaukriBot:
             return "limit"
         if snapshot(self.d):
             return "chat"
+        # Some listings only change the original Apply control to "Applied".
+        if job and job_id_from_url(self.d.current_url) == job.id:
+            if self.d.execute_script("""
+                return [...document.querySelectorAll('#apply-button,#already-applied,.already-applied')]
+                    .some(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'
+                        && ['applied', 'already applied'].includes(el.innerText.trim().toLowerCase()));
+            """) is True:
+                return "applied"
         return "unknown"
 
     def _after_apply_click(self, job: Job) -> tuple[str, str]:
-        end = time.time() + 9
+        end = time.monotonic() + 20
         state = "unknown"
-        while time.time() < end:
-            time.sleep(0.8)
-            state = self._state()
+        while time.monotonic() < end:
+            time.sleep(0.5)
+            state = self._state(job)
             if state != "unknown":
                 break
         if state == "login":
@@ -428,7 +436,7 @@ class NaukriBot:
         count = 0
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
-            state = self._state()
+            state = self._state(job)
             if state == "applied":
                 return "applied", ""
             if state == "limit":
