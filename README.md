@@ -90,16 +90,49 @@ For relocation questions verify profile.current_city and profile.willing_to_relo
 controls and waits for Save to become enabled. A stalled or unanswered prompt is
 recorded in failed_or_skipped.csv. Review it manually before retrying.
 
-## Company applications
+## Company applications with NVIDIA
 
-In the existing `run` object in `user_config.json`, set `"skip_external_apply": false`
-and `"headless": false`. Use a normal interactive terminal. The startup log should say
-`Company applications: manual review in Chrome`. The default is to save links only.
-A dry run does not click company buttons.
+Merge these keys into the existing `run` section of your local `user_config.json`.
 
-For matching jobs with a company-site button, the bot opens the employer site and pauses.
-Complete the form yourself. In the terminal, type DONE and press Enter only after
-submitting. Press Enter without typing to skip. Continuing closes the application page.
-Confirmed submissions count toward your application limit. Unconfirmed links stay in
-`all excels/external_links.csv`. Previously saved links and old missing-button failures
-are eligible again when rediscovered. Previously reviewed and applied jobs remain excluded.
+```json
+{
+  "skip_external_apply": false,
+  "headless": false,
+  "external_auto_submit": true,
+  "retry_manual_external": false,
+  "external_domains": []
+}
+```
+
+Use an interactive terminal. Configure `NVIDIA_API_KEY` or your local `ai.api_key`,
+enable AI, and check the connection with `python run.py --test-ai`. Keep credentials
+and applicant data out of Git. Check first_name, last_name, email, phone, current_city,
+resume_path and other profile values. Use `profile.external_answers` for exact field
+labels or radio group legends, for example `{"Office days": "Three"}`. Choose real
+answers that match the employer's options.
+
+- The default `skip_external_apply: true` only saves links. Dry runs never click a
+  company button. With skipping disabled, automatic submission defaults to on for
+  supported forms. Set `external_auto_submit` to false to review before final submission.
+  Filling fields, attaching files and advancing steps can still send information to the site.
+- For links you previously reviewed and skipped, use `retry_manual_external: true`
+  for one run, then switch it back. This only affects jobs rediscovered in search.
+  Confirmed submissions and recorded automatic submission attempts remain excluded.
+- The bot checks HTTPS and compares the company name with the hostname. This is a
+  heuristic, not proof of ownership. For a separate hiring portal, only add the exact
+  hostname to `external_domains` after verifying it. Entries apply to all employers.
+- Chrome loads the live page. A temporary index.html contains headings, labels, control
+  types, dropdown choices and action text. NVIDIA receives that snapshot and the job
+  title and employer. The bot omits scripts, hidden input values and cookies. It fills
+  known answers locally and uploads the resume to the employer. Visible page text
+  can still contain personal information.
+- The bot looks for a matching job heading or position field, checks the action and
+  values, and works through up to six steps. Supported controls include standard text,
+  file, select, radio and ARIA combobox fields. Automatic submission requires a
+  same-origin POST form, a verified email and resume, and successful field checks.
+- Missing information, sign-in, CAPTCHA, OTP, consent, embedded forms and unsupported
+  widgets can require manual review. In the terminal, type DONE only after successful
+  submission, or press Enter to skip and close the page.
+- The bot writes a per-job marker under `all excels/external_attempts` before the
+  final click. It counts an automated application only after a new confirmation
+  message appears. Check unconfirmed attempts with the employer before retrying.

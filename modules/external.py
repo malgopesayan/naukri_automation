@@ -1,8 +1,9 @@
-"""Hand company applications to the user without claiming a submission."""
+"""Open company sites and fall back to manual review for unsupported applications."""
 import re
 import time
 from urllib.parse import urlsplit
 
+from modules.company_form import automate
 from selenium.common.exceptions import WebDriverException
 
 
@@ -11,19 +12,20 @@ def company_label(text):
                           text or "", re.I))
 
 
-def seen_jobs(applied, failed, external, skip):
+def seen_jobs(applied, failed, external, skip, retry_manual=False):
     seen = {row["job_id"] for row in applied}
     for row in failed:
         if not skip and row.get("note") == "no Apply button found even after self-healing":
             continue
         seen.add(row["job_id"])
     for row in external:
-        if skip or row.get("note", "").startswith("Opened for manual review"):
+        note = row.get("note", "")
+        if skip or note.startswith("Submission ") or (not retry_manual and note.startswith("Opened for manual review")):
             seen.add(row["job_id"])
     return seen
 
 
-def handoff(driver, button, run):
+def handoff(driver, button, run, job=None, cfg=None, ai=None):
     if run["skip_external_apply"]:
         return "external", driver.current_url
     if run["dry_run"]:
@@ -50,6 +52,12 @@ def handoff(driver, button, run):
                         or host == "naukri.com" or host.endswith(".naukri.com")):
                     continue
                 company_tab = tab
+                if job and cfg and ai and ai.enabled:
+                    outcome = automate(driver, job, cfg, ai)
+                    if outcome:
+                        return outcome
+                else:
+                    print("NVIDIA disabled or API key missing. Manual mode.")
                 print(f"Company application opened at {host}. Review and complete it in Chrome.")
                 reply = input("Type DONE only if you submitted it, or press Enter to skip and close the page: ")
                 if reply.strip().lower() == "done":

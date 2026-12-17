@@ -124,9 +124,10 @@ class NaukriBot:
         self.failed_csv = f"{cfg['root']}/all excels/failed_or_skipped.csv"
         self.external_csv = f"{cfg['root']}/all excels/external_links.csv"
         self.seen = seen_jobs(read_history(self.applied_csv), read_history(self.failed_csv),
-                              read_history(self.external_csv), self.run_cfg["skip_external_apply"])
+                              read_history(self.external_csv), self.run_cfg["skip_external_apply"],
+                              self.run_cfg.get("retry_manual_external", False))
         logger.info("Company applications: %s", "save links only" if self.run_cfg["skip_external_apply"]
-                    else "dry run" if self.run_cfg["dry_run"] else "manual review in Chrome")
+                    else "dry run" if self.run_cfg["dry_run"] else "NVIDIA form analysis" if ai.enabled else "manual review (NVIDIA disabled)")
         if self.run_cfg["dry_run"]:
             self.seen.clear()
         self._resume_checked = False
@@ -350,7 +351,7 @@ class NaukriBot:
             return "skipped", "already applied"
         ext = self.h.find("external_button", timeout=1, heal=False)
         if ext is not None:
-            return handoff(self.d, ext, self.run_cfg)
+            return handoff(self.d, ext, self.run_cfg, job, self.cfg, self.answerer.ai)
         btn = self.h.find("apply_button", timeout=4, heal=False)
         if btn is None and ext is None:
             if CLOSED_RE.search(page_text(self.d)):
@@ -360,7 +361,7 @@ class NaukriBot:
         if btn is not None and "applied" in label and "apply" not in label.replace("applied", ""):
             return "skipped", "already applied"
         if btn is not None and company_label(label):
-            return handoff(self.d, btn, self.run_cfg)
+            return handoff(self.d, btn, self.run_cfg, job, self.cfg, self.answerer.ai)
         if btn is None:
             return "failed", "no Apply button found even after self-healing"
         if self.run_cfg["dry_run"]:
