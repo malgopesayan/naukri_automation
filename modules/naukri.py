@@ -336,7 +336,16 @@ class NaukriBot:
         if c:
             job.company = c.text.strip()
         desc = self.h.find("job_desc", timeout=3)
-        job.description = desc.text.strip() if desc else ""
+        # Skills are often listed outside the description block (Key Skills chips, collapsed text).
+        parts = [desc] if desc else []
+        parts += self.d.find_elements(By.CSS_SELECTOR, "section[class*='job-desc-container'], [class*='key-skill']")
+        texts = []
+        for el in parts:
+            text = (el.get_attribute("innerText") or "").strip()
+            if text and text not in texts:
+                texts.append(text)
+        job.description = "\n".join(texts)
+        logger.info("  read %d characters of job details", len(job.description))
 
     def _apply(self, job: Job) -> tuple[str, str]:
         if "login" in self.d.current_url and "nlogin" in self.d.current_url:
