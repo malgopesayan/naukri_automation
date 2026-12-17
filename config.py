@@ -66,6 +66,7 @@ DEFAULTS = {
         "randomize_order": True,
     },
     "run": {
+        "update_resume_on_start": True,
         "dry_run": False,               # True = go through everything but never press Apply
         "headless": False,              # headless is easier to detect, keep False
         "max_applies_per_run": 20,

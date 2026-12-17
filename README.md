@@ -39,3 +39,16 @@ don't run 24/7, and use it only on your own account. Automation may be against N
 
 ## Tests
 `pip install -r requirements-dev.txt && pytest` runs unit tests and an end-to-end run in real Chrome against a local fake Naukri.
+
+## Resume update on startup
+
+Put your resume in the ignored `resumes` folder inside the project, or keep it outside the repository.
+Set the existing `resume_path` inside `profile` in your local `user_config.json`, for example
+`"resume_path": "resumes/Sayan.pdf"`. Windows absolute paths with forward slashes also work.
+Supported extensions are PDF, DOC, DOCX and RTF, subject to Naukri's upload limits.
+
+Each normal launch attempts to replace your profile resume after login, before searching.
+Repeat rounds in the same process, dry runs and login-only sessions do not re-upload.
+Set `"update_resume_on_start": false` inside `run` to disable it.
+If the file is missing or the upload is unconfirmed, the bot continues searching
+and may apply with the previous resume. Check the log and your Naukri profile.

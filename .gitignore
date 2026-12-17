@@ -6,3 +6,6 @@ user_config.json
 .venv/
 
 *.zip
+
+# Local resumes
+/resumes/

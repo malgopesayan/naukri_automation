@@ -11,6 +11,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
 from modules.answers import Answerer
+from modules.resume import update_resume
 from modules.browser import go, human_click, human_scroll, human_type, page_text
 from modules.selfheal import Healer
 from modules.util import (append_history, applied_today, human_sleep, job_id_from_url, logger, read_history,
@@ -138,6 +139,7 @@ class NaukriBot:
         self.failed_csv = f"{cfg['root']}/all excels/failed_or_skipped.csv"
         self.external_csv = f"{cfg['root']}/all excels/external_links.csv"
         self.seen = {r["job_id"] for p in (self.applied_csv, self.failed_csv, self.external_csv) for r in read_history(p)}
+        self._resume_checked = False
         self.stats = Counter()
         self.since_break = 0
         self.break_after = self._next_break()
@@ -522,6 +524,9 @@ class NaukriBot:
 
     def run_once(self) -> None:
         self.ensure_login()
+        if not self._resume_checked:
+            self._resume_checked = True
+            update_resume(self.d, self.cfg)
         s = self.cfg["search"]
         combos = [(k, l) for k in s["keywords"] for l in s["locations"]]
         if s.get("randomize_order"):
