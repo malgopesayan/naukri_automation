@@ -4,7 +4,10 @@ import time
 from urllib.parse import urlsplit
 
 from modules.company_form import automate
-from selenium.common.exceptions import WebDriverException
+from modules.util import logger
+from selenium.common.exceptions import (ElementClickInterceptedException,
+                                        StaleElementReferenceException, WebDriverException)
+from selenium.webdriver.common.by import By
 
 
 def company_label(text):
@@ -25,6 +28,75 @@ def seen_jobs(applied, failed, external, skip, retry_manual=False):
     return seen
 
 
+# Inspect the actual click point, including sticky headers and transient overlays.
+# Only the external-navigation control can receive the DOM click fallback.
+_CHECK_TARGET = """
+const el = arguments[0];
+const visible = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+if ([...document.querySelectorAll(
+    'dialog[open],[aria-modal="true"],[role="dialog"],iframe[src*="captcha"],input[type=password],input[autocomplete="one-time-code"]'
+)].some(visible)) return 'modal or sign-in challenge';
+if (el.closest('[disabled],[inert],[aria-disabled="true"]')) return 'disabled';
+const rect = el.getBoundingClientRect();
+const top = document.elementFromPoint(
+    (Math.max(0,rect.left) + Math.min(innerWidth,rect.right))/2,
+    (Math.max(0,rect.top) + Math.min(innerHeight,rect.bottom))/2);
+if (!top) return 'off screen';
+if (el.contains(top)) return '';
+return top.tagName.toLowerCase() + (top.id ? '#' + top.id.slice(0,50) : '');
+"""
+
+
+def _company_target(button):
+    return (button.get_attribute("id") == "company-site-button" or
+            company_label(button.text or button.get_attribute("aria-label")))
+
+
+def open_company(driver, button):
+    original_url = driver.current_url
+    original_tabs = set(driver.window_handles)
+    blocker = "unavailable"
+    for attempt in range(5):
+        if driver.current_url != original_url or set(driver.window_handles) != original_tabs:
+            return ""  # Navigation already started. Never click twice.
+        try:
+            if button is None:
+                candidates = [e for e in driver.find_elements(
+                    By.CSS_SELECTOR, '#company-site-button,button,a,[role="button"]')
+                    if e.is_displayed() and _company_target(e)]
+                if len(candidates) != 1:
+                    return "Company link changed and could not be uniquely identified"
+                button = candidates[0]
+            if not button.is_displayed() or not button.is_enabled():
+                button = None
+                blocker = "hidden or disabled"
+                time.sleep(.3)
+                continue
+            driver.execute_script(
+                "arguments[0].scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})", button)
+            time.sleep(.15)
+            blocker = driver.execute_script(_CHECK_TARGET, button)
+            if not blocker:
+                try:
+                    button.click()
+                    return ""
+                except ElementClickInterceptedException:
+                    # A banner can move between hit-testing and the native click.
+                    blocker = driver.execute_script(_CHECK_TARGET, button) or "moving overlay"
+            if attempt == 0:
+                logger.info("Company button covered by %s. Waiting for it to clear.", blocker)
+            if (attempt == 4 and blocker not in ("disabled", "off screen", "modal or sign-in challenge")
+                    and _company_target(button)):
+                logger.info("Company button still covered by %s. Opening the verified control directly.", blocker)
+                driver.execute_script("arguments[0].click()", button)
+                return ""
+        except StaleElementReferenceException:
+            button = None
+            blocker = "page re-render"
+        time.sleep(.35)
+    return f"Company button blocked by {blocker}. Check the Naukri page."
+
+
 def handoff(driver, button, run, job=None, cfg=None, ai=None):
     if run["skip_external_apply"]:
         return "external", driver.current_url
@@ -37,7 +109,9 @@ def handoff(driver, button, run, job=None, cfg=None, ai=None):
     origin = urlsplit(driver.current_url).hostname
     company_tab = None
     try:
-        button.click()
+        reason = open_company(driver, button)
+        if reason:
+            return "external", reason
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             handles = driver.window_handles
@@ -52,6 +126,7 @@ def handoff(driver, button, run, job=None, cfg=None, ai=None):
                         or host == "naukri.com" or host.endswith(".naukri.com")):
                     continue
                 company_tab = tab
+                logger.info("Company page opened at %s", host)
                 if job and cfg and ai and ai.enabled:
                     outcome = automate(driver, job, cfg, ai)
                     if outcome:

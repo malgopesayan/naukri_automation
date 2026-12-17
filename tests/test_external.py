@@ -65,3 +65,50 @@ def test_company_browser(tmp_path, monkeypatch):
         close_driver(driver)
         server.shutdown()
         server.server_close()
+
+
+def test_covered_company_button(tmp_path, monkeypatch):
+    from selenium.common.exceptions import ElementClickInterceptedException
+    from selenium.webdriver.common.by import By
+    from urllib.parse import quote
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    cfg = config.load(str(tmp_path / "missing.json"))
+    cfg["run"].update(headless=True, profile_dir=str(tmp_path / "profile"))
+    driver = create_driver(cfg, plain=True)
+    run = dict(skip_external_apply=False, headless=False, dry_run=False)
+    try:
+        page = f"""<button id="company-site-button"
+            onclick="location.href='http://localhost:{server.server_port}/careers'">
+            Apply on company site</button>
+            <header style="position:fixed;inset:0 0 auto;height:100px;background:white">Sticky header</header>"""
+        driver.get("data:text/html," + quote(page))
+        button = driver.find_element(By.ID, "company-site-button")
+        with pytest.raises(ElementClickInterceptedException):
+            button.click()
+        def review(prompt):
+            assert driver.current_url.endswith("/careers")
+            return ""
+        monkeypatch.setattr("builtins.input", review)
+        status, note = handoff(driver, button, run)
+        assert status == "external" and "Opened for manual review" in note, note
+
+        driver.get("data:text/html," + quote(page))
+        button = driver.find_element(By.ID, "company-site-button")
+        driver.execute_script("""
+            const old=arguments[0]; old.replaceWith(old.cloneNode(true));
+            setTimeout(()=>document.querySelector('header').remove(), 500);
+        """, button)
+        status, note = handoff(driver, button, run)
+        assert "Opened for manual review" in note, note
+
+        driver.get("data:text/html," + quote(page + '<dialog open aria-modal="true">Sign in</dialog>'))
+        button = driver.find_element(By.ID, "company-site-button")
+        status, note = handoff(driver, button, run)
+        assert status == "external" and "blocked" in note, note
+        assert driver.current_url.startswith("data:")
+    finally:
+        close_driver(driver)
+        server.shutdown()
+        server.server_close()
