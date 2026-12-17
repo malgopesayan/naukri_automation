@@ -127,7 +127,9 @@ class NaukriBot:
                               read_history(self.external_csv), self.run_cfg["skip_external_apply"],
                               self.run_cfg.get("retry_manual_external", False))
         logger.info("Company applications: %s", "save links only" if self.run_cfg["skip_external_apply"]
-                    else "dry run" if self.run_cfg["dry_run"] else "NVIDIA form analysis" if ai.enabled else "manual review (NVIDIA disabled)")
+                    else "dry run" if self.run_cfg["dry_run"] else "NVIDIA form analysis" if ai.enabled else "NVIDIA disabled (review required)")
+        logger.info("External review: %s", "interactive" if self.run_cfg.get("external_manual_prompt") is True
+                    else "log and continue")
         if self.run_cfg["dry_run"]:
             self.seen.clear()
         self._resume_checked = False

@@ -86,7 +86,7 @@ def test_review_before_submit(scenario):
     driver, job, cfg, ai = scenario
     cfg["run"]["external_auto_submit"] = False
     load(driver, FORM)
-    assert cf.automate(*scenario) is None
+    assert cf.automate(*scenario)[0] == "review"
     assert driver.title != "sent"
     values = driver.execute_script("return [...document.forms[0].elements].map(e=>e.value)")
     assert values[1:5] == ["Test Person","person@example.com","Pune","Engineer"]
@@ -103,7 +103,7 @@ def test_review_before_submit(scenario):
 ])
 def test_refuse_ambiguous(scenario, markup):
     load(scenario[0], markup)
-    assert cf.automate(*scenario) is None
+    assert cf.automate(*scenario)[0] == "review"
     assert scenario[0].title != "sent"
 
 
@@ -129,7 +129,7 @@ def test_bad_model_mapping(scenario):
     driver, job, cfg, ai = scenario
     load(driver, FORM)
     ai.ask_json = lambda *args, **kwargs: {"fields":{"0":"phone"}, "action":0}
-    assert cf.automate(*scenario) is None
+    assert cf.automate(*scenario)[0] == "review"
     assert driver.title != "sent"
 
 
@@ -143,9 +143,30 @@ def test_retry_previous_manual_only():
 def test_missing_ai_and_ambiguous_submit(scenario):
     driver, job, cfg, ai = scenario
     load(driver, FORM.replace("</form>", "<button>Apply</button></form>"))
-    assert cf.automate(*scenario) is None
+    assert cf.automate(*scenario)[0] == "review"
     assert driver.title != "sent"
     ai.enabled = False
     load(driver, FORM)
-    assert cf.automate(*scenario) is None
+    assert cf.automate(*scenario)[0] == "review"
     assert driver.title != "sent"
+
+def test_evanti_employer_only():
+    cfg = {"run": {}}
+    job = Job("123456789", "unused", "AI / ML Engineer", "Evanti Tech")
+    site = SimpleNamespace(current_url="https://evanti.in/careers")
+    assert cf.verified_site(site, job, cfg) == "evanti.in"
+    job.company = "Another Tech"
+    with pytest.raises(cf.Review):
+        cf.verified_site(site, job, cfg)
+    job.company = "Evanti Tech"
+    site.current_url = "https://evanti.in.fake.example/applyNow"
+    with pytest.raises(cf.Review):
+        cf.verified_site(site, job, cfg)
+
+
+def test_general_cv_form_not_submitted(tmp_path):
+    driver = SimpleNamespace(current_url="https://evanti.in/applyNow",
+                             execute_script=lambda script: {"blocked":False,"groups":[{}],"headings":[]})
+    job = Job("123456789", "unused", "AI / ML Engineer", "Evanti Tech")
+    status, reason = cf.automate(driver, job, {"root":str(tmp_path),"run":{},"profile":{}}, AI())
+    assert status == "review" and "consent" in reason

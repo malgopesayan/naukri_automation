@@ -52,13 +52,17 @@ def test_company_browser(tmp_path, monkeypatch):
     try:
         bot = NaukriBot(driver, cfg, Mock(enabled=False))
         results = driver.current_window_handle
-        for mode, reply, expected in [("same", "", "external"), ("popup", "DONE", "applied")]:
+        for mode, reply, expected in [("same", None, "external"), ("popup", "DONE", "applied")]:
+            cfg["run"]["external_manual_prompt"] = reply is not None
             def review(prompt):
+                assert reply is not None, "unattended mode must not prompt"
                 assert driver.current_url.endswith("/careers")
                 return reply
             monkeypatch.setattr("builtins.input", review)
             url = f"http://127.0.0.1:{server.server_port}/job-listings-{mode}-123456789"
             assert bot.process_job(Job("123456789", url, "Python Developer")) == expected
+            if reply is None:
+                assert "Needs review at localhost" in open(bot.external_csv, encoding="utf-8").read()
             assert driver.window_handles == [results]
             assert driver.current_window_handle == results
     finally:
@@ -77,7 +81,7 @@ def test_covered_company_button(tmp_path, monkeypatch):
     cfg = config.load(str(tmp_path / "missing.json"))
     cfg["run"].update(headless=True, profile_dir=str(tmp_path / "profile"))
     driver = create_driver(cfg, plain=True)
-    run = dict(skip_external_apply=False, headless=False, dry_run=False)
+    run = dict(skip_external_apply=False, headless=False, dry_run=False, external_manual_prompt=True)
     try:
         page = f"""<button id="company-site-button"
             onclick="location.href='http://localhost:{server.server_port}/careers'">
@@ -112,3 +116,19 @@ def test_covered_company_button(tmp_path, monkeypatch):
         close_driver(driver)
         server.shutdown()
         server.server_close()
+
+def test_domain_review_does_not_prompt(monkeypatch):
+    driver = Mock(current_window_handle="job", window_handles=["job"])
+    driver.current_url = "https://www.naukri.com/job-listings-test-123456789"
+    def navigate(d, button):
+        d.current_url = "https://unverified.example/careers"
+        return ""
+    monkeypatch.setattr("modules.external.open_company", navigate)
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("unexpected prompt"))
+    run = {"skip_external_apply": False, "dry_run": False}
+    job = Job("123456789", "unused", "AI Engineer", "Evanti Tech")
+    status, note = handoff(driver, Mock(), run, job, {"run":run}, Mock(enabled=True))
+    assert status == "external" and "verify employer domain" in note
+    rows = [{"job_id":job.id, "note":note}]
+    assert job.id in seen_jobs([], [], rows, False)
+    assert job.id not in seen_jobs([], [], rows, False, retry_manual=True)

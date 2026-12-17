@@ -99,12 +99,13 @@ Merge these keys into the existing `run` section of your local `user_config.json
   "skip_external_apply": false,
   "headless": false,
   "external_auto_submit": true,
+  "external_manual_prompt": false,
   "retry_manual_external": false,
   "external_domains": []
 }
 ```
 
-Use an interactive terminal. Configure `NVIDIA_API_KEY` or your local `ai.api_key`,
+Configure `NVIDIA_API_KEY` or your local `ai.api_key`,
 enable AI, and check the connection with `python run.py --test-ai`. Keep credentials
 and applicant data out of Git. Check first_name, last_name, email, phone, current_city,
 resume_path and other profile values. Use `profile.external_answers` for exact field
@@ -113,7 +114,8 @@ answers that match the employer's options.
 
 - The default `skip_external_apply: true` only saves links. Dry runs never click a
   company button. With skipping disabled, automatic submission defaults to on for
-  supported forms. Set `external_auto_submit` to false to review before final submission.
+  supported forms. To review in Chrome before final submission, set
+  `external_auto_submit` to false and `external_manual_prompt` to true.
   Filling fields, attaching files and advancing steps can still send information to the site.
 - For links you previously reviewed and skipped, use `retry_manual_external: true`
   for one run, then switch it back. This only affects jobs rediscovered in search.
@@ -131,8 +133,12 @@ answers that match the employer's options.
   file, select, radio and ARIA combobox fields. Automatic submission requires a
   same-origin POST form, a verified email and resume, and successful field checks.
 - Missing information, sign-in, CAPTCHA, OTP, consent, embedded forms and unsupported
-  widgets can require manual review. In the terminal, type DONE only after successful
-  submission, or press Enter to skip and close the page.
+  widgets can require manual review. By default the bot logs the reason and job link
+  in `all excels/external_links.csv`, closes the page and moves on without waiting.
+  Set `external_manual_prompt` to true only for interactive runs. In that mode type
+  DONE only after successful submission, or press Enter to skip.
+- Evanti Tech matches evanti.in specifically. Its generic CV form requires a shared
+  CV link and personal consent. The bot leaves this form for manual review.
 - The bot writes a per-job marker under `all excels/external_attempts` before the
   final click. It counts an automated application only after a new confirmation
   message appears. Check unconfirmed attempts with the employer before retrying.

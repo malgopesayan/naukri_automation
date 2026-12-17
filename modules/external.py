@@ -23,7 +23,7 @@ def seen_jobs(applied, failed, external, skip, retry_manual=False):
         seen.add(row["job_id"])
     for row in external:
         note = row.get("note", "")
-        if skip or note.startswith("Submission ") or (not retry_manual and note.startswith("Opened for manual review")):
+        if skip or note.startswith("Submission ") or (not retry_manual and note.startswith(("Opened for manual review", "Needs review at"))):
             seen.add(row["job_id"])
     return seen
 
@@ -129,10 +129,14 @@ def handoff(driver, button, run, job=None, cfg=None, ai=None):
                 logger.info("Company page opened at %s", host)
                 if job and cfg and ai and ai.enabled:
                     outcome = automate(driver, job, cfg, ai)
-                    if outcome:
+                    if outcome[0] != "review":
                         return outcome
+                    reason = outcome[1]
                 else:
-                    print("NVIDIA disabled or API key missing. Manual mode.")
+                    reason = "NVIDIA disabled or API key missing"
+                if run.get("external_manual_prompt", False) is not True:
+                    return "external", f"Needs review at {host}: {reason}. Continuing without submission."
+                logger.info("Company application needs review: %s", reason)
                 print(f"Company application opened at {host}. Review and complete it in Chrome.")
                 reply = input("Type DONE only if you submitted it, or press Enter to skip and close the page: ")
                 if reply.strip().lower() == "done":

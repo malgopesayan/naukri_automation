@@ -122,7 +122,9 @@ def verified_site(driver, job, cfg):
     require(isinstance(trusted, list), "external_domains must be a list of exact hostnames")
     name = re.sub(r"\b(?:pvt|private|limited|ltd|inc|llc|technologies india)\b", "", words(job.company))
     brand = "".join(name.split())
-    require(host in trusted or (len(brand) >= 4
+    # Match this trading name only. Do not remove "Tech" from unrelated employers.
+    known = brand == "evantitech" and host in {"evanti.in", "www.evanti.in"}
+    require(known or host in trusted or (len(brand) >= 4
             and re.fullmatch(r"(?:www\.)?" + re.escape(brand) + r"\.(?:com|in|co\.in|io|ai|org|net)", host)),
             "verify employer domain or add its exact hostname to run.external_domains")
     return host
@@ -235,6 +237,10 @@ def run_form(driver, job, cfg, ai):
                 if page["groups"] or page["blocked"]:
                     break
         require(not page["blocked"], "login, OTP or CAPTCHA present")
+        if host in {"evanti.in", "www.evanti.in"} and (
+                urlsplit(driver.current_url).path.rstrip("/").lower() == "/applynow"
+                or any(words(h) == "submit your cv" for h in page["headings"])):
+            raise Review("general CV form requires a shareable CV link and personal consent")
         matched = [h for h in page["headings"] if words(h) == title]
         groups = [g for g in page["groups"] if g["fields"] and
                   any(words(a["text"]) in SUBMIT | {"next", "continue", "save and continue"} for a in g["actions"])]
@@ -358,7 +364,6 @@ def automate(driver, job, cfg, ai):
     try:
         return run_form(driver, job, cfg, ai)
     except Review as exc:
-        logger.info("Company application needs review: %s", exc)
+        return "review", str(exc)
     except (AIError, WebDriverException, OSError, ValueError, TypeError) as exc:
-        logger.info("Company application needs review (%s)", type(exc).__name__)
-    return None
+        return "review", type(exc).__name__
