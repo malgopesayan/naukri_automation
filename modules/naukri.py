@@ -11,6 +11,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
 from modules.answers import Answerer
+from modules.external import company_label, handoff, seen_jobs
 from modules.matching import mismatch, min_required_experience
 from modules.panel import snapshot, respond
 from modules.resume import update_resume
@@ -56,7 +57,8 @@ ELEMENTS = {
     "apply_button": {"desc": "the main blue 'Apply' button on the job detail page (NOT 'Apply on company site')",
                      "selectors": ["button#apply-button", "button.apply-button", "button[class*='apply-button']", "button[id*='apply' i]"]},
     "external_button": {"desc": "'Apply on company site' button", "optional": True,
-                        "selectors": ["#company-site-button", "button[class*='company-site']", "a[class*='company-site']"]},
+                        "selectors": ["#company-site-button", "button[class*='company-site']", "a[class*='company-site']",
+                                      "xpath://*[self::button or self::a or @role='button'][contains(translate(normalize-space(.),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'apply on company')]"]},
     "already_applied": {"desc": "'Applied' marker shown when you already applied", "optional": True,
                         "selectors": ["#already-applied", "[class*='already-applied']"]},
 
@@ -121,7 +123,10 @@ class NaukriBot:
         self.applied_csv = f"{cfg['root']}/all excels/applied.csv"
         self.failed_csv = f"{cfg['root']}/all excels/failed_or_skipped.csv"
         self.external_csv = f"{cfg['root']}/all excels/external_links.csv"
-        self.seen = {r["job_id"] for p in (self.applied_csv, self.failed_csv, self.external_csv) for r in read_history(p)}
+        self.seen = seen_jobs(read_history(self.applied_csv), read_history(self.failed_csv),
+                              read_history(self.external_csv), self.run_cfg["skip_external_apply"])
+        logger.info("Company applications: %s", "save links only" if self.run_cfg["skip_external_apply"]
+                    else "dry run" if self.run_cfg["dry_run"] else "manual review in Chrome")
         if self.run_cfg["dry_run"]:
             self.seen.clear()
         self._resume_checked = False
@@ -230,8 +235,16 @@ class NaukriBot:
             return "skipped"
         logger.info("* %s @ %s [%s] %s", job.title, job.company, job.experience, job.location)
         list_handle = self.d.current_window_handle
-        opened_tab = self._open_job_tab(job, list_handle)
+        dedicated = not self.run_cfg["skip_external_apply"] and not self.run_cfg["dry_run"]
+        if dedicated:
+            # Keep the search results intact even when the company replaces the job page.
+            self.d.switch_to.new_window("tab")
+            opened_tab = True
+        else:
+            opened_tab = self._open_job_tab(job, list_handle)
         try:
+            if dedicated:
+                self.d.get(job.url)
             status, note = self._apply(job)
         except NeedLogin:
             raise
@@ -249,10 +262,10 @@ class NaukriBot:
             logger.info("  APPLIED  ✓")
         elif status == "external":
             self._log(self.external_csv, job, "external", note)
-            logger.info("  external site - saved link")
+            logger.info("  External: %s", note)
         elif status == "dry_run":
             self.seen.add(job.id)
-            logger.info("  [dry run] would apply")
+            logger.info("  [dry run] %s", note or "would apply")
         else:
             self._log(self.failed_csv, job, status, note)
             logger.info("  %s: %s", status, note)
@@ -287,7 +300,8 @@ class NaukriBot:
     def _back_to_list(self, list_handle: str, opened_tab: bool) -> None:
         try:
             if opened_tab:
-                self.d.close()
+                if self.d.current_window_handle != list_handle:
+                    self.d.close()
                 self.d.switch_to.window(list_handle)
             elif job_id_from_url(self.d.current_url) != "" and "job-listings" in self.d.current_url:
                 self.d.back()
@@ -295,7 +309,7 @@ class NaukriBot:
         except WebDriverException:
             handles = self.d.window_handles
             if handles:
-                self.d.switch_to.window(handles[0])
+                self.d.switch_to.window(list_handle if list_handle in handles else handles[0])
 
     def _read_job_page(self, job: Job) -> None:
         human_sleep(self.run_cfg["delay_between_actions"])
@@ -335,6 +349,8 @@ class NaukriBot:
         if self.h.find("already_applied", timeout=1, heal=False):
             return "skipped", "already applied"
         ext = self.h.find("external_button", timeout=1, heal=False)
+        if ext is not None:
+            return handoff(self.d, ext, self.run_cfg)
         btn = self.h.find("apply_button", timeout=4, heal=False)
         if btn is None and ext is None:
             if CLOSED_RE.search(page_text(self.d)):
@@ -343,10 +359,9 @@ class NaukriBot:
         label = (btn.text if btn else "").strip().lower()
         if btn is not None and "applied" in label and "apply" not in label.replace("applied", ""):
             return "skipped", "already applied"
-        if btn is None or "company site" in label:
-            if ext is not None or (btn is not None and "company site" in label):
-                if self.run_cfg["skip_external_apply"]:
-                    return "external", self.d.current_url
+        if btn is not None and company_label(label):
+            return handoff(self.d, btn, self.run_cfg)
+        if btn is None:
             return "failed", "no Apply button found even after self-healing"
         if self.run_cfg["dry_run"]:
             return "dry_run", ""

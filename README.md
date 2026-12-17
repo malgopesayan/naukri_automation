@@ -89,3 +89,17 @@ For relocation questions verify profile.current_city and profile.willing_to_relo
 ("Yes" or "No", default "Yes") before starting. The bot uses the active panel's
 controls and waits for Save to become enabled. A stalled or unanswered prompt is
 recorded in failed_or_skipped.csv. Review it manually before retrying.
+
+## Company applications
+
+In the existing `run` object in `user_config.json`, set `"skip_external_apply": false`
+and `"headless": false`. Use a normal interactive terminal. The startup log should say
+`Company applications: manual review in Chrome`. The default is to save links only.
+A dry run does not click company buttons.
+
+For matching jobs with a company-site button, the bot opens the employer site and pauses.
+Complete the form yourself. In the terminal, type DONE and press Enter only after
+submitting. Press Enter without typing to skip. Continuing closes the application page.
+Confirmed submissions count toward your application limit. Unconfirmed links stay in
+`all excels/external_links.csv`. Previously saved links and old missing-button failures
+are eligible again when rediscovered. Previously reviewed and applied jobs remain excluded.
