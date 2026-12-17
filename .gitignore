@@ -4,3 +4,5 @@ healing/
 all excels/
 user_config.json
 .venv/
+
+*.zip
