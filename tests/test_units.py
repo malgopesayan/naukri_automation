@@ -55,3 +55,9 @@ def test_trim():
     html = "<html><head><script>x</script></head><body><div class='a' style='x' onclick='bad()'><svg></svg><button id='b'>Go</button></div></body></html>"
     out = trim_html(html)
     assert "script" not in out and "svg" not in out and "onclick" not in out and "id=\"b\"" in out
+
+
+def test_job_description_selector_can_self_heal():
+    # An empty description skips the job, so a renamed block must be repairable.
+    from modules.naukri import ELEMENTS
+    assert not ELEMENTS["job_desc"].get("optional")

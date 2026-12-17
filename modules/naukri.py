@@ -52,7 +52,7 @@ ELEMENTS = {
                   "selectors": ["h1[class*='jd-header-title']", "h1.jd-header-title", "h1"]},
     "job_company": {"desc": "company name on the job detail page", "optional": True,
                     "selectors": ["div[class*='jd-header-comp-name'] a", "a[class*='comp-name']", "[class*='jd-header-comp-name']"]},
-    "job_desc": {"desc": "job description text block on the job detail page", "optional": True,
+    "job_desc": {"desc": "job description text block on the job detail page",
                  "selectors": ["div[class*='JDC__dang-inner-html']", "section[class*='job-desc-container']",
                                "div.job-desc", "div[class*='dang-inner-html']", "section[class*='job-desc']"]},
     "apply_button": {"desc": "the main blue 'Apply' button on the job detail page (NOT 'Apply on company site')",
