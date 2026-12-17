@@ -1,0 +1,6 @@
+__pycache__/
+logs/
+healing/
+all excels/
+user_config.json
+.venv/

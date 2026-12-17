@@ -1,0 +1,6 @@
+selenium
+undetected-chromedriver
+setuptools            # needed by undetected-chromedriver on newer Python
+openai                # talks to the NVIDIA API (OpenAI-compatible)
+beautifulsoup4
+lxml
