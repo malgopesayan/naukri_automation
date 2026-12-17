@@ -12,7 +12,10 @@ class NoAI: enabled = False
 
 
 def A():
-    return Answerer(config.load(), NoAI())
+    cfg = config.load(os.devnull + ".missing")
+    cfg["profile"].update(current_ctc_lpa=3.6, expected_ctc_lpa=7, total_experience_years=1.5,
+                          current_city="Pune", skill_years={"python": 1.5})
+    return Answerer(cfg, NoAI())
 
 
 def test_extract_json():

@@ -33,7 +33,8 @@ def test_full_flow(server, tmp_path, monkeypatch):
     from modules import naukri
     from modules.browser import create_driver, close_driver
     monkeypatch.setattr(naukri, "HOME", server + "/")
-    cfg = config.load()
+    cfg = config.load(str(tmp_path / "missing.json"))
+    cfg["profile"].update(expected_ctc_lpa=7, total_experience_years=1.5)
     cfg["root"] = str(tmp_path); os.makedirs(tmp_path / "all excels")
     cfg["run"].update(profile_dir=str(tmp_path / "prof"), headless=True, delay_between_actions=[0.05, 0.1],
                       delay_between_jobs=[0.1, 0.2], break_every_n_jobs=[50, 60], max_applies_per_run=10, login_wait_seconds=5)
@@ -56,6 +57,7 @@ def test_full_flow(server, tmp_path, monkeypatch):
     assert "444444444444" not in applied
     ans = " | ".join(STATE["answers"])
     assert "notice period? => 1 Month" in ans and "expected CTC in lakhs? => 7" in ans
+    assert "relocate to Chennai? => Yes" in ans
     assert "Kubernetes? => 0" in ans and "from office? => Yes" in ans
     assert os.path.exists(tmp_path / "healing" / "learned_selectors.json")
     learned = json.load(open(tmp_path / "healing" / "learned_selectors.json"))

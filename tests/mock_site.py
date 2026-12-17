@@ -30,10 +30,11 @@ JOB_PAGE = """<html><body><h1 class="styles_jd-header-title__x1">{t}</h1>
 <div class="styles_jd-header-comp-name__y"><a>{c}</a></div>
 <section class="styles_job-desc-container__z"><div class="styles_JDC__dang-inner-html__q">We need Python, FastAPI and LLM skills. Great team.</div></section>
 {buttons}
-<div id="out"></div>
+<button onclick="throw Error()">Save</button><div id="out"></div>
 <script>
 const KIND="{kind}";
 const Q=[
+ {{q:"Are you currently residing in Chennai or willing to relocate to Chennai?", type:"radio"}},
  {{q:"What is your notice period?", type:"opts", opts:["Immediate","15 Days or less","1 Month","2 Months","3 Months","More than 3 Months"]}},
  {{q:"What is your expected CTC in lakhs?", type:"text"}},
  {{q:"How many years of experience do you have in Kubernetes?", type:"text"}},
@@ -46,7 +47,16 @@ function ask(){{
   const d=document.getElementById('drawer'); if(step>=Q.length){{d.remove(); return done();}}
   const q=Q[step]; const m=document.createElement('div'); m.className='botMsg'; m.textContent=q.q; d.querySelector('.msgs').appendChild(m);
   const inp=d.querySelector('.inp'); inp.innerHTML='';
-  if(q.type==='opts'){{ q.opts.forEach(o=>{{const l=document.createElement('label'); l.className='ssrc__label'; l.textContent=o; l.onclick=()=>{{window.sel=o; document.querySelectorAll('.ssrc__label').forEach(x=>x.style.fontWeight=x===l?'bold':'normal');}}; inp.appendChild(l);}});
+  if(q.type==='radio'){{
+    const save=document.createElement('button'); save.disabled=true; save.innerHTML='<span>Save</span>';
+    for(const value of ['Yes','No','Skip this question']){{
+      const row=document.createElement('div'); row.setAttribute('role','radio'); row.textContent=value;
+      row.onclick=()=>{{window.sel=value; setTimeout(()=>save.disabled=false,400);}};
+      inp.appendChild(row);
+    }}
+    save.onclick=()=>{{log(window.sel); window.sel=null; step++; setTimeout(ask,300);}};
+    inp.appendChild(save);
+  }} else if(q.type==='opts'){{ q.opts.forEach(o=>{{const l=document.createElement('label'); l.className='ssrc__label'; l.textContent=o; l.onclick=()=>{{window.sel=o; document.querySelectorAll('.ssrc__label').forEach(x=>x.style.fontWeight=x===l?'bold':'normal');}}; inp.appendChild(l);}});
      const s=document.createElement('div'); s.className='sendMsg'; s.textContent='Save'; s.onclick=()=>{{if(!window.sel)return; log(window.sel); window.sel=null; step++; setTimeout(ask,300);}}; inp.appendChild(s);}}
   else {{ const t=document.createElement('div'); t.className='textArea'; t.contentEditable='true'; inp.appendChild(t);
      const s=document.createElement('div'); s.className='sendMsg'; s.textContent='Save'; s.onclick=()=>{{if(!t.textContent.trim())return; log(t.textContent); step++; setTimeout(ask,300);}}; inp.appendChild(s);}}

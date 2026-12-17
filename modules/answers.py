@@ -113,8 +113,12 @@ class Answerer:
             if re.search(r"\bin\b|\bwith\b|\bof\b .*(python|java|react|node|sql|aws)", n) and not re.search(r"total|overall|relevant", n):
                 return None            # experience in some specific tech we don't know -> let the model decide
             return _num(p["total_experience_years"])
-        if "relocate" in n:
-            return yes_no(p["willing_to_relocate"])
+        if re.search(r"\b(relocate|relocation|relocating)\b", n):
+            city = _norm(p.get("current_city", ""))
+            if city and " or " in n and re.search(r"\b(residing|living|based|located) in " + re.escape(city) + r"\b", n):
+                return yes_no("Yes")
+            preference = str(p.get("willing_to_relocate", "")).lower()
+            return yes_no(preference.title()) if preference in ("yes", "no") else None
         if re.search(r"work from office|office|on.?site|wfo", n) and re.search(r"comfortable|willing|ok|okay|fine|able", n):
             return yes_no(p["comfortable_with_office"])
         if re.search(r"authori[sz]ed|eligible to work|work permit|legally", n):

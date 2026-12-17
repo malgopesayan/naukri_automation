@@ -11,6 +11,8 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
 from modules.answers import Answerer
+from modules.matching import mismatch, min_required_experience
+from modules.panel import snapshot, respond
 from modules.resume import update_resume
 from modules.browser import go, human_click, human_scroll, human_type, page_text
 from modules.selfheal import Healer
@@ -57,18 +59,7 @@ ELEMENTS = {
                         "selectors": ["#company-site-button", "button[class*='company-site']", "a[class*='company-site']"]},
     "already_applied": {"desc": "'Applied' marker shown when you already applied", "optional": True,
                         "selectors": ["#already-applied", "[class*='already-applied']"]},
-    "chat_drawer": {"desc": "the application questionnaire chat drawer / dialog", "optional": True,
-                    "selectors": ["div[class*='chatbot_DrawerContentWrapper']", "div[class*='chatbot_Drawer']", "div[class*='chatbot']"]},
-    "chat_message": {"desc": "a message bubble from the recruiter bot inside the chat drawer", "optional": True,
-                     "selectors": ["div.botMsg", "div[class*='botMsg']", "li.botItem", "div[class*='botItem']", "div[class*='botMessage']"]},
-    "chat_option": {"desc": "a clickable answer option (radio / chip / checkbox label) in the chat drawer", "optional": True,
-                    "selectors": ["div.ssrc__radio-btn-container label", "label[class*='ssrc__label']", "div[class*='chatbot_Chip']",
-                                  "div.chipsContainer div.chip", "div[class*='chipItem']", "div.multiselect label", "label[for*='radio' i]"]},
-    "chat_text_input": {"desc": "the free-text answer box in the chat drawer", "optional": True,
-                        "selectors": ["div.textArea[contenteditable='true']", "div[contenteditable='true']", "div[class*='chatbot'] textarea",
-                                      "div[class*='chatbot'] input[type='text']"]},
-    "chat_send": {"desc": "the Send / Save button in the chat drawer", "optional": True,
-                  "selectors": ["div.sendMsg", "div[class*='sendMsg']", "button[class*='sendMsg']", "div.send button", "div[class*='chatbot'] button[type='submit']"]},
+
 }
 
 SUCCESS_RE = re.compile(r"successfully applied|application (has been )?(sent|submitted)|you have applied|applied to .{0,80}successfully", re.I)
@@ -120,14 +111,6 @@ def build_search_url(keyword: str, location: str, page: int, cfg: dict) -> str:
     return f"{HOME}{path}?{urlencode(q)}"
 
 
-def min_required_experience(text: str):
-    m = re.search(r"(\d+)\s*(?:-|to)\s*\d+", text or "")
-    if m:
-        return int(m.group(1))
-    m = re.search(r"(\d+)\+?\s*(?:yrs?|years?)", text or "", re.I)
-    return int(m.group(1)) if m else None
-
-
 class NaukriBot:
     def __init__(self, driver, cfg: dict, ai):
         self.d = driver
@@ -139,6 +122,8 @@ class NaukriBot:
         self.failed_csv = f"{cfg['root']}/all excels/failed_or_skipped.csv"
         self.external_csv = f"{cfg['root']}/all excels/external_links.csv"
         self.seen = {r["job_id"] for p in (self.applied_csv, self.failed_csv, self.external_csv) for r in read_history(p)}
+        if self.run_cfg["dry_run"]:
+            self.seen.clear()
         self._resume_checked = False
         self.stats = Counter()
         self.since_break = 0
@@ -233,12 +218,7 @@ class NaukriBot:
         for w in s["skip_company_words"]:
             if w.lower() in c:
                 return f"company has '{w}'"
-        if s["require_title_any"] and not any(w.lower() in t for w in s["require_title_any"]):
-            return "title not in require_title_any"
-        mn = min_required_experience(job.experience)
-        if mn is not None and mn > s["max_required_min_experience"]:
-            return f"needs {mn}+ yrs"
-        return None
+        return mismatch(job, self.cfg)
 
     # ================================================================== one job
     def process_job(self, job: Job) -> str:
@@ -271,6 +251,7 @@ class NaukriBot:
             self._log(self.external_csv, job, "external", note)
             logger.info("  external site - saved link")
         elif status == "dry_run":
+            self.seen.add(job.id)
             logger.info("  [dry run] would apply")
         else:
             self._log(self.failed_csv, job, status, note)
@@ -320,10 +301,12 @@ class NaukriBot:
         human_sleep(self.run_cfg["delay_between_actions"])
         human_scroll(self.d, 2)
         t = self.h.find("job_title", timeout=6, heal=False)
-        if t and not job.title:
-            job.title = t.text.strip()
+        job.title = t.text.strip() if t else ""
+        exp = self.d.find_elements(By.CSS_SELECTOR, "[class*='jd-header-exp'], [class*='exp-wrap']")
+        if exp and exp[0].is_displayed():
+            job.experience = exp[0].text.strip() or job.experience
         c = self.h.find("job_company", timeout=1, heal=False)
-        if c and not job.company:
+        if c:
             job.company = c.text.strip()
         desc = self.h.find("job_desc", timeout=3)
         job.description = desc.text.strip() if desc else ""
@@ -334,7 +317,12 @@ class NaukriBot:
         text = page_text(self.d)
         if CLOSED_RE.search(text[:3000]):
             return "failed", "job closed / expired"
+        if job_id_from_url(self.d.current_url) != job.id:
+            return "skipped", "job link redirected to a different listing"
         self._read_job_page(job)
+        reason = self.prefilter(job) or mismatch(job, self.cfg, detail=True)
+        if reason:
+            return "skipped", reason
         s = self.cfg["search"]
         low = job.description.lower()
         for w in s["skip_description_words"]:
@@ -376,7 +364,7 @@ class NaukriBot:
             return "applied"
         if LIMIT_RE.search(text):
             return "limit"
-        if self.h.find("chat_drawer", timeout=0.3, heal=False):
+        if snapshot(self.d):
             return "chat"
         return "unknown"
 
@@ -396,112 +384,39 @@ class NaukriBot:
             return "applied", ""
         if state == "chat":
             return self._chatbot(job)
-        # nothing recognisable happened: maybe new UI -> let the AI look at the page
-        for _ in range(2):
-            res = self.h.unstick(f"Apply to the job '{job.title}' at '{job.company}' and finish the application.")
-            time.sleep(1.5)
-            if res == "applied" or self._state() == "applied":
-                return "applied", "confirmed after self-heal"
-            if res == "blocked":
-                return "failed", "blocked (AI read the page: cannot apply)"
-            if self._state() == "chat":
-                return self._chatbot(job)
         return "failed", "Apply clicked but no confirmation or questionnaire appeared"
 
-    # ================================================================== chatbot questionnaire
     def _chatbot(self, job: Job) -> tuple[str, str]:
-        seen_q: Counter = Counter()
-        last_sig, stall, unsticks = None, 0, 0
-        for _ in range(self.run_cfg["max_chat_steps"]):
-            st = self._state()
-            if st == "applied":
+        previous = None
+        count = 0
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            state = self._state()
+            if state == "applied":
                 return "applied", ""
-            if st == "limit":
+            if state == "limit":
                 raise DailyLimit("limit")
-            if st == "login":
+            if state == "login":
                 raise NeedLogin("login")
-            drawer = self.h.find("chat_drawer", timeout=2, heal=False)
-            if drawer is None:
-                time.sleep(2)
-                return ("applied", "drawer closed, confirmation text seen") if self._state() == "applied" \
-                    else ("failed", "questionnaire closed without confirmation")
-            time.sleep(random.uniform(1.0, 2.0))         # let the bot "type"
-            msgs = self.h.find_all("chat_message", root=drawer, timeout=2, heal=False)
-            question = msgs[-1].text.strip() if msgs else ""
-            options = self.h.find_all("chat_option", root=drawer, timeout=0.8, heal=False)
-            inp = None if options else self.h.find("chat_text_input", root=drawer, timeout=0.8, heal=False)
-            sig = (question, len(msgs), len(options), bool(inp))
-            stall = stall + 1 if sig == last_sig else 0
-            last_sig = sig
-            if question:
-                seen_q[question] += 1
-            if stall >= 3 or (question and seen_q[question] >= 3):
-                if unsticks >= 2:
-                    return "failed", f"stuck on question: {question[:100]}"
-                unsticks += 1
-                res = self.h.unstick(f"Finish applying to '{job.title}' at '{job.company}'. The questionnaire seems stuck.",
-                                     extra=f"Last bot question: {question}")
-                if res == "applied" or self._state() == "applied":
-                    return "applied", "confirmed after self-heal"
-                if res == "blocked":
-                    return "failed", "blocked per AI"
-                stall = 0
-                seen_q[question] = 0
+            panel = snapshot(self.d)
+            if not panel or panel["q"] == previous:
+                time.sleep(.25)
                 continue
-            if options:
-                ok = self._answer_options(question, options, job)
-            elif inp is not None:
-                ok = self._answer_text(question, inp, job)
-            else:
-                continue                                   # nothing to answer yet, wait
-            if not ok:
-                self.unanswered.append(question)
-                return "failed", f"unanswered question: {question[:120]}"
-            human_sleep(self.run_cfg["delay_between_actions"])
-        return "failed", "too many questionnaire steps"
-
-    def _send(self, drawer_el=None, fallback_el=None) -> None:
-        send = self.h.find("chat_send", timeout=1.0, heal=False)
-        if send:
-            human_click(self.d, send)
-        elif fallback_el is not None:
-            fallback_el.send_keys(Keys.ENTER)
-
-    def _answer_options(self, question: str, options, job: Job) -> bool:
-        texts = [o.text.strip() for o in options]
-        multi = False
-        try:
-            multi = bool(options[0].find_elements(By.CSS_SELECTOR, "input[type='checkbox']")) or \
-                "select all" in question.lower() or "all that apply" in question.lower()
-        except WebDriverException:
-            pass
-        ans = self.answerer.answer(question, texts, multi=multi, job_ctx=job.description)
-        if not ans:
-            return False
-        picks = ans if isinstance(ans, list) else [ans]
-        for p in picks:
-            try:
-                idx = texts.index(p)
-            except ValueError:
-                continue
-            human_click(self.d, options[idx])
-            time.sleep(random.uniform(0.4, 0.9))
-        self._send()
-        return True
-
-    def _answer_text(self, question: str, inp, job: Job) -> bool:
-        ans = self.answerer.answer(question, None, job_ctx=job.description)
-        if not ans:
-            return False
-        human_click(self.d, inp)
-        human_type(inp, str(ans))
-        time.sleep(random.uniform(0.4, 0.9))
-        self._send(fallback_el=inp)
-        return True
+            if count >= self.run_cfg["max_chat_steps"]:
+                return "failed", "too many questionnaire steps"
+            previous = panel["q"]
+            if not respond(self.d, panel, self.answerer, job.description, human_type):
+                self.unanswered.append(previous)
+                return "failed", f"needs review: {previous[:120]}"
+            count += 1
+            deadline = time.monotonic() + 12
+        return "failed", f"no progress or confirmation after: {str(previous)[:120]}"
 
     # ================================================================== run loop
     def _log(self, path: str, job: Job, status: str, note: str) -> None:
         self.seen.add(job.id)
+        if self.run_cfg["dry_run"]:
+            return
         append_history(path, {"job_id": job.id, "title": job.title, "company": job.company, "location": job.location,
                               "experience": job.experience, "status": status, "note": note, "url": job.url})
 
@@ -538,8 +453,10 @@ class NaukriBot:
                     return
                 jobs = [j for j in self.collect_jobs(kw, loc, page) if j.id not in self.seen]
                 if not jobs:
-                    break
+                    continue
                 for job in jobs:
+                    if job.id in self.seen:
+                        continue
                     if self.limit_left() <= 0:
                         logger.info("Apply limit for this run/day reached.")
                         return
@@ -559,7 +476,7 @@ class NaukriBot:
 
     def summary(self) -> str:
         s = self.stats
-        out = (f"Applied: {s['applied']} | external links saved: {s['external']} | skipped: {s['skipped']} | "
+        out = (f"Dry-run matches: {s['dry_run']} | Applied: {s['applied']} | external links saved: {s['external']} | skipped: {s['skipped']} | "
                f"failed: {s['failed']} | AI calls made by healing/answers: {self.h.ai.calls}")
         if self.h.healed_names:
             out += f"\nSelectors self-healed this run: {sorted(set(self.h.healed_names))}"

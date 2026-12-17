@@ -18,12 +18,12 @@ Other commands: `python run.py --test-ai` (checks the NVIDIA key),
 Results: `all excels/applied.csv`, `failed_or_skipped.csv`, `external_links.csv` (jobs that only apply on the company site).
 
 ## Self-healing
-When an element isn't found (Naukri changed a class/id) or an application stops moving:
+When an element isn't found (Naukri changed a class/id) and selector repair is enabled:
 1. the whole page is saved to `healing/html/<time>_<name>.html` (+ `.png`),
 2. a cleaned copy goes to `nvidia/nemotron-3-ultra-550b-a55b`,
-3. it proposes CSS selectors / next safe actions; each selector is **verified on the live page** before use,
+3. it proposes CSS selectors; each selector is **verified on the live page** before use,
 4. working fixes are cached in `healing/learned_selectors.json` and tried first next time.
-Safety: the AI may only click/type to continue the application; logout/delete/pay/upgrade/download actions are refused.
+Unrecognized application states stop for review. A page-level AI action is no longer used to force a questionnaire forward.
 Limits per run are in `healing` in `config.py`.
 
 ## "Not detected" - what is and isn't done
@@ -52,3 +52,40 @@ Repeat rounds in the same process, dry runs and login-only sessions do not re-up
 Set `"update_resume_on_start": false` inside `run` to disable it.
 If the file is missing or the upload is unconfirmed, the bot continues searching
 and may apply with the previous resume. Check the log and your Naukri profile.
+
+## Choosing suitable roles
+
+Search keywords control discovery. Your existing local keywords override the new defaults.
+The bot checks each card and the detail heading for junior AI/ML, data science, GenAI,
+Python and backend roles. It skips senior or unrelated titles, mismatched listed locations,
+and detected minimum experience above the lower of your profile experience and search cap.
+An empty description, missing detail title or redirected job ID also prevents Apply.
+Backend roles need Python, FastAPI, Django or Flask in the description.
+
+Merge these examples into your existing local settings only if they fit your search.
+
+```json
+{
+  "profile": {
+    "total_experience_years": 1.5,
+    "skills": ["Python", "FastAPI", "PostgreSQL", "LangChain", "LangGraph", "LLM", "RAG"]
+  },
+  "search": {
+    "keywords": ["AI Engineer", "Machine Learning Engineer", "GenAI Developer", "Python Developer", "Python Backend Developer"],
+    "target_roles": [],
+    "min_skill_matches": 2
+  }
+}
+```
+
+An empty target_roles allows all supported families. Set it to a narrower list of title
+phrases such as ["AI Engineer", "ML Engineer"] if needed. The existing require_title_any
+filter also applies. Description matches use distinct phrases from skills and skill_years.
+When both are empty the bot uses search.fallback_skills. These checks use text patterns
+and can miss valid jobs. Use `python run.py --dry-run` to preview decisions without
+changing history, uploading a resume or applying.
+
+For relocation questions verify profile.current_city and profile.willing_to_relocate
+("Yes" or "No", default "Yes") before starting. The bot uses the active panel's
+controls and waits for Save to become enabled. A stalled or unanswered prompt is
+recorded in failed_or_skipped.csv. Review it manually before retrying.

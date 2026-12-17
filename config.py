@@ -52,7 +52,10 @@ DEFAULTS = {
         "extra_facts": "",              # free text the AI may use when answering
     },
     "search": {
-        "keywords": ["Python Developer"],
+        "keywords": ["AI Engineer", "Machine Learning Engineer", "GenAI Developer", "Python Developer", "Python Backend Developer"],
+        "target_roles": [],  # optional narrower list of role phrases
+        "min_skill_matches": 2,
+        "fallback_skills": ["Python", "FastAPI", "PostgreSQL", "SQL", "LangChain", "LangGraph", "LLM", "LLMs", "RAG", "machine learning", "NLP", "generative AI", "OCR", "deep learning"],
         "locations": ["India"],
         "experience": 1,                # Naukri's "experience" filter (years)
         "job_age_days": 7,              # 1, 3, 7, 15, 30 or 0 for any
