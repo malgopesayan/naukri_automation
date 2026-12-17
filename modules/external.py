@@ -15,17 +15,32 @@ def company_label(text):
                           text or "", re.I))
 
 
-def seen_jobs(applied, failed, external, skip, retry_manual=False):
-    seen = {row["job_id"] for row in applied}
-    for row in failed:
-        if not skip and row.get("note") == "no Apply button found even after self-healing":
-            continue
-        seen.add(row["job_id"])
+def history_reasons(applied, failed, external, skip, retry_manual=False):
+    """Only exclude jobs with a reason to avoid another attempt across launches."""
+    blocked = {}
     for row in external:
         note = row.get("note", "")
-        if skip or note.startswith("Submission ") or (not retry_manual and note.startswith(("Opened for manual review", "Needs review at"))):
-            seen.add(row["job_id"])
-    return seen
+        if note.startswith("Submission "):
+            blocked[row["job_id"]] = "unconfirmed"
+        elif skip or (not retry_manual and note.startswith(("Opened for manual review", "Needs review at"))):
+            blocked.setdefault(row["job_id"], "external_history")
+    for row in failed:
+        note = row.get("note", "")
+        if note == "already applied":
+            blocked[row["job_id"]] = "already_applied"
+        elif (row.get("status") == "skipped" or note == "daily limit reached"
+              or (not skip and note == "no Apply button found even after self-healing")):
+            # No submission occurred. Evaluate again with current profile and filters.
+            continue
+        else:
+            blocked.setdefault(row["job_id"], "failed_history")
+    for row in applied:
+        blocked[row["job_id"]] = "already_applied"
+    return blocked
+
+
+def seen_jobs(applied, failed, external, skip, retry_manual=False):
+    return set(history_reasons(applied, failed, external, skip, retry_manual))
 
 
 # Inspect the actual click point, including sticky headers and transient overlays.

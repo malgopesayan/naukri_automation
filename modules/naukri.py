@@ -1,5 +1,6 @@
 """The Naukri.com flow: login -> search -> read cards -> open job -> Apply -> answer chatbot questions -> log."""
 import random
+from pathlib import Path
 import re
 import time
 from collections import Counter
@@ -11,7 +12,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
 from modules.answers import Answerer
-from modules.external import company_label, handoff, seen_jobs
+from modules.external import company_label, handoff, history_reasons
 from modules.matching import mismatch, min_required_experience
 from modules.panel import snapshot, respond
 from modules.resume import update_resume
@@ -123,9 +124,18 @@ class NaukriBot:
         self.applied_csv = f"{cfg['root']}/all excels/applied.csv"
         self.failed_csv = f"{cfg['root']}/all excels/failed_or_skipped.csv"
         self.external_csv = f"{cfg['root']}/all excels/external_links.csv"
-        self.seen = seen_jobs(read_history(self.applied_csv), read_history(self.failed_csv),
-                              read_history(self.external_csv), self.run_cfg["skip_external_apply"],
-                              self.run_cfg.get("retry_manual_external", False))
+        failed = read_history(self.failed_csv)
+        self.previous_skips = {r["job_id"]: r.get("note") for r in failed if r.get("status") == "skipped"}
+        self.history = history_reasons(read_history(self.applied_csv), failed,
+                                       read_history(self.external_csv), self.run_cfg["skip_external_apply"],
+                                       self.run_cfg.get("retry_manual_external", False))
+        attempts = Path(cfg["root"]) / "all excels" / "external_attempts"
+        if attempts.is_dir():
+            for marker in attempts.iterdir():
+                if marker.name.isdigit():
+                    self.history.setdefault(marker.name, "unconfirmed")
+        self.seen = set(self.history)
+        self.encountered = set()
         logger.info("Company applications: %s", "save links only" if self.run_cfg["skip_external_apply"]
                     else "dry run" if self.run_cfg["dry_run"] else "NVIDIA form analysis" if ai.enabled else "NVIDIA disabled (review required)")
         logger.info("External review: %s", "interactive" if self.run_cfg.get("external_manual_prompt") is True
@@ -435,6 +445,8 @@ class NaukriBot:
         self.seen.add(job.id)
         if self.run_cfg["dry_run"]:
             return
+        if status == "skipped" and self.previous_skips.get(job.id) == note:
+            return
         append_history(path, {"job_id": job.id, "title": job.title, "company": job.company, "location": job.location,
                               "experience": job.experience, "status": status, "note": note, "url": job.url})
 
@@ -455,6 +467,30 @@ class NaukriBot:
         run = self.run_cfg["max_applies_per_run"] - self.stats["applied"]
         return min(day, run)
 
+    def _page_candidates(self, listings):
+        counts = Counter()
+        candidates = []
+        for job in listings:
+            if job.id in self.encountered or (job.id in self.seen and job.id not in self.history):
+                counts["duplicates"] += 1
+                continue
+            if job.id in self.seen:
+                self.encountered.add(job.id)
+                counts[self.history[job.id]] += 1
+                continue
+            self.encountered.add(job.id)
+            candidates.append(job)
+            counts["checked"] += 1
+            if job.id in self.previous_skips:
+                counts["rechecked"] += 1
+        counts["listings"] = len(listings)
+        self.stats.update(counts)
+        logger.info("  %d to check (%d previous skips), %d repeats, %d applied before, "
+                    "%d external history, %d prior failures, %d unconfirmed",
+                    len(candidates), counts["rechecked"], counts["duplicates"], counts["already_applied"],
+                    counts["external_history"], counts["failed_history"], counts["unconfirmed"])
+        return candidates
+
     def run_once(self) -> None:
         self.ensure_login()
         if not self._resume_checked:
@@ -464,12 +500,32 @@ class NaukriBot:
         combos = [(k, l) for k in s["keywords"] for l in s["locations"]]
         if s.get("randomize_order"):
             random.shuffle(combos)
+        initial = self.stats["applied"] + self.stats["dry_run"]
+        if not self._search(combos):
+            return
+        if self.stats["applied"] + self.stats["dry_run"] == initial and s.get("expand_ai_search", True):
+            keys = {re.sub(r"[^a-z0-9]+", " ", k.lower()).strip() for k in s["keywords"]}
+            if keys & {"ai ml engineer", "ml ai engineer", "aiml engineer"}:
+                extra = [k for k in ("AI Engineer", "Machine Learning Engineer", "GenAI Engineer")
+                         if k.lower() not in keys]
+                if extra and self.limit_left() > 0:
+                    logger.info("No applications or dry-run matches. Trying related searches: %s", ", ".join(extra))
+                    self._search([(k, loc) for k in extra for loc in s["locations"]])
+
+    def _search(self, combos) -> bool:
+        s = self.cfg["search"]
         for kw, loc in combos:
+            pages = set()
             for page in range(1, int(s["max_pages_per_search"]) + 1):
                 if self.limit_left() <= 0:
                     logger.info("Apply limit for this run/day reached.")
-                    return
-                jobs = [j for j in self.collect_jobs(kw, loc, page) if j.id not in self.seen]
+                    return False
+                listings = self.collect_jobs(kw, loc, page)
+                ids = frozenset(j.id for j in listings)
+                jobs = self._page_candidates(listings)
+                if ids and ids in pages:
+                    logger.info("  Same job IDs as an earlier page for this search.")
+                pages.add(ids)
                 if not jobs:
                     continue
                 for job in jobs:
@@ -477,24 +533,31 @@ class NaukriBot:
                         continue
                     if self.limit_left() <= 0:
                         logger.info("Apply limit for this run/day reached.")
-                        return
+                        return False
                     try:
                         st = self.process_job(job)
                     except NeedLogin:
+                        self.encountered.discard(job.id)
                         self.ensure_login()
                         continue
                     except DailyLimit:
                         logger.info("Naukri says the apply limit is reached - stopping for today.")
-                        return
+                        return False
                     if st not in ("skipped",):
                         human_sleep(self.run_cfg["delay_between_jobs"])
                         self._maybe_break()
                     if self.cfg["run"]["stop_on_unanswered_question"] and self.unanswered:
-                        return
+                        return False
+
+        return True
 
     def summary(self) -> str:
         s = self.stats
-        out = (f"Dry-run matches: {s['dry_run']} | Applied: {s['applied']} | external links saved: {s['external']} | skipped: {s['skipped']} | "
+        out = (f"Listings: {s['listings']} | unique IDs: {len(self.encountered)} | repeats: {s['duplicates']} | "
+               f"already applied: {s['already_applied']} | prior failures: {s['failed_history']} | "
+               f"external history: {s['external_history']} | unconfirmed: {s['unconfirmed']} | "
+               f"to evaluate: {s['checked']} (prior skips: {s['rechecked']})\n"
+               f"Dry-run matches: {s['dry_run']} | Applied: {s['applied']} | external links saved: {s['external']} | skipped: {s['skipped']} | "
                f"failed: {s['failed']} | AI calls made by healing/answers: {self.h.ai.calls}")
         if self.h.healed_names:
             out += f"\nSelectors self-healed this run: {sorted(set(self.h.healed_names))}"

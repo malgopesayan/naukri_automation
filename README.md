@@ -142,3 +142,20 @@ answers that match the employer's options.
 - The bot writes a per-job marker under `all excels/external_attempts` before the
   final click. It counts an automated application only after a new confirmation
   message appears. Check unconfirmed attempts with the employer before retrying.
+
+## Why a search can find listings but apply to none
+
+The page count includes repeated results. Each run reports unique job IDs, repeats,
+previous applications, external review history, earlier failures and unconfirmed
+attempts separately. These counts cover the whole bot session.
+
+Keep the CSV files in place. At startup the bot rechecks previous filter skips against
+your current settings. It keeps confirmed applications, possible submissions and
+external attempt markers protected. A repeated skip for the same reason does not
+append another row. Each job ID is evaluated at most once per session unless login
+must be restored.
+
+If the keywords include AI ML Engineer or AI/ML Engineer and no applications or
+dry-run matches result, the bot also tries AI Engineer, Machine Learning Engineer
+and GenAI Engineer. It keeps the original locations, page limits, filters and
+application caps. Set `"expand_ai_search": false` in `search` to disable this.
